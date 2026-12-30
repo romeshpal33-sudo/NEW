@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Romesh Tech Support</title>
+<style>
+:root{--bg:#f1f5f9;--card:#fff;--ink:#0f172a;--line:#cbd5e1;--blue:#1d4ed8}
+.dark{--bg:#0f172a;--card:#1e293b;--ink:#e2e8f0;--line:#475569;--blue:#3b82f6}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+button,input,select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+button{cursor:pointer}.p{background:var(--blue);border-color:var(--blue);color:#fff}button:disabled{opacity:.5}
+#app{display:flex;min-height:100vh}nav{width:200px;background:#172554;padding:12px;display:flex;flex-direction:column;gap:4px}
+nav button{background:none;border:0;color:#fff;text-align:left}nav button.on{background:var(--blue)}
+main{flex:1;padding:16px;min-width:0}.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.card{background:var(--card);border-top:3px solid var(--blue);padding:14px}.card b{display:block;font-size:22px}
+.scroll{overflow-x:auto;background:var(--card)}table{width:100%;border-collapse:collapse}
+td,th{padding:8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+dialog{width:min(640px,95vw);border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px}
+label{display:block;margin:8px 0}label input,label select{width:100%}
+.line{display:grid;grid-template-columns:3fr 1fr 1fr 1fr;gap:6px;margin:6px 0}.line>*{min-width:0}
+#toast{position:fixed;bottom:16px;right:16px;background:#0f172a;color:#fff;padding:10px 16px;border-radius:6px}
+#login{max-width:340px;margin:12vh auto;padding:20px;background:var(--card)}#print{display:none}[hidden]{display:none!important}
+@media(max-width:700px){#app{display:block}nav{width:auto;flex-direction:row;overflow-x:auto}nav button{white-space:nowrap}}
+@media print{@page{size:A4;margin:12mm}body{background:#fff;color:#000}#app,#login,#toast,dialog{display:none!important}#print{display:block}}
+</style></head><body>
+<form id="login"><h2>Romesh Tech Support</h2>
+<label>Email<input name="email" type="email" required></label>
+<label>Password<input name="password" type="password" required></label>
+<button class="p">Log in</button></form>
+<div id="app" hidden><nav id="nav"></nav><main>
+<div class="bar"><select id="co"></select><input id="search" placeholder="Search this page"><button id="add" class="p">Add new</button><button id="lang" type="button">हिंदी / English</button><button id="theme">Light / dark</button></div>
+<h2 id="title"></h2><div id="view"></div></main></div>
+<dialog id="dlg"></dialog><div id="toast" hidden></div><div id="print"></div>
+<script>
+const API_URL='https://script.google.com/macros/s/AKfycbxv-mgPFUYdE6eQgy-avH65AfCtafmsFe6QvEavMeqF9Mlw_ImLjwx7OnnULLmY92oDUA/exec';
+const $=s=>document.querySelector(s);
+const e=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const inr=v=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(v||0);
+const dt=v=>v?String(v).split('-').reverse().join('/'):'';
+let token=sessionStorage.getItem('t'),db,page='Dashboard',busy=false;
+
+function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;setTimeout(()=>t.hidden=true,4000)}
+async function api(action,body={}){
+  if(busy)return null;busy=true;document.body.style.cursor='wait';toast('Please wait…');
+  document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  try{
+    const r=await(await fetch(API_URL,{method:'POST',body:JSON.stringify({action,token,companyId:$('#co').value,...body})})).json();
+    if(!r.success){if(r.message.startsWith('Session'))signOut();throw Error(r.message)}
+    $('#toast').hidden=true;return r.data??true;
+  }catch(x){toast(x.message);return null}
+  finally{busy=false;document.body.style.cursor='';document.querySelectorAll('button').forEach(b=>b.disabled=false)}
+}
+function signOut(){sessionStorage.clear();token=null;db=null;$('#app').hidden=true;$('#login').hidden=false;$('#print').innerHTML=''}
+async function load(){
+  const d=await api('load');if(!d)return;db=d;
+  $('#co').innerHTML=d.Companies.map(c=>`<option value="${e(c.id)}">${e(c.name)}</option>`).join('');
+  $('#co').value=d.companyId||'';$('#login').hidden=true;$('#app').hidden=false;render();
+}
+async function send(action,body){if(await api(action,body)){$('#dlg').close();await load();toast('Saved')}}
+const role=r=>r.includes(db.me.role);
+const pages={Dashboard:'SACTU',Companies:'S',Users:'S',Customers:'SAC',Items:'SACU',Quotations:'SACU',Invoices:'SACU',Payments:'SACU',Services:'SATU'};
+const nameOf=id=>(db.Customers.find(c=>c.id===id)||{}).name||'';
+const cols={Companies:['name','mobile','gstin'],Users:['name','email','role','active'],Customers:['name','mobile','email'],
+  Items:['name','type','price','gst','stock'],Quotations:['number','date','customerId','total','status'],
+  Invoices:['number','date','customerId','total','paid','status'],Payments:['date','customerId','amount','mode'],Services:['date','customerId','problem','status']};
+const rowsFor=p=>p==='Quotations'||p==='Invoices'?db.Documents.filter(d=>d.kind===p.slice(0,-1)):db[p];
+const labels={customerId:'Customer',gst:'GST %',gstin:'GSTIN',invPrefix:'Invoice prefix',quoPrefix:'Quotation prefix',companyIds:'Company IDs (comma separated)',technicianId:'Technician',upi:'UPI ID',bank:'Bank name, A/c number, IFSC'};
+const lab=k=>labels[k]||k[0].toUpperCase()+k.slice(1);
+
+function render(){
+  if(!role(pages[page]))page='Dashboard';
+  $('#nav').innerHTML=Object.keys(pages).filter(p=>role(pages[p])).map(p=>`<button data-page="${p}" class="${p===page?'on':''}">${p}</button>`).join('')+'<button data-page="Logout">Log out</button>';
+  $('#title').textContent=page;
+  const canAdd={Companies:'S',Users:'S',Customers:'SA',Items:'SA',Quotations:'SAC',Invoices:'SAC',Services:'SAU'}[page];
+  $('#add').hidden=!canAdd||!role(canAdd);
+  if(page==='Dashboard')return dashboard();
+  const q=$('#search').value.toLowerCase();
+  const list=rowsFor(page).filter(r=>(Object.values(r).join(' ')+' '+nameOf(r.customerId)).toLowerCase().includes(q)).reverse();
+  const cell=(r,k)=>k==='customerId'?nameOf(r[k]):k==='date'?dt(r[k]):['total','paid','amount','price'].includes(k)?inr(r[k]):r[k];
+  const btn=(a,r,t)=>`<button data-act="${a}" data-id="${e(r.id)}">${t}</button> `;
+  const actions=r=>{
+    let h='';
+    if(page==='Quotations'){h+=btn('print',r,'Print');if(r.status==='Pending'&&role('SAU'))h+=btn('Approved',r,'Approve')+btn('Rejected',r,'Reject');if(r.status==='Approved'&&role('SAC'))h+=btn('convert',r,'Make invoice')}
+    else if(page==='Invoices'){h+=btn('print',r,'Print');if(r.status!=='Paid'&&role('SAC'))h+=btn('pay',r,'Record payment')}
+    else if(page!=='Payments'&&role({Companies:'S',Users:'S',Customers:'SA',Items:'SA',Services:'SAT'}[page]))h+=btn('edit',r,'Edit');
+    return h;
+  };
+  $('#view').innerHTML=list.length?`<div class="scroll"><table><tr>${cols[page].map(k=>`<th>${lab(k)}</th>`).join('')}<th></th></tr>${list.slice(0,shown).map(r=>`<tr>${cols[page].map(k=>`<td>${e(cell(r,k))}</td>`).join('')}<td>${actions(r)}</td></tr>`).join('')}</table></div>${list.length>shown?'<button data-act="more">Show more</button>':''}`:'<p>No records here yet.</p>';
+}
+let shown=25;
+function dashboard(){
+  const inv=db.Documents.filter(d=>d.kind==='Invoice'),sum=(a,k)=>a.reduce((s,x)=>s+Number(x[k]),0);
+  const c=[['Sales',inr(sum(inv,'total'))],['Received',inr(sum(inv,'paid'))],['Pending payment',inr(sum(inv,'total')-sum(inv,'paid'))],['Quotations awaiting reply',db.Documents.filter(d=>d.status==='Pending').length],['Open service jobs',db.Services.filter(s=>!['Completed','Closed','Rejected'].includes(s.status)).length],['Low stock items',db.Items.filter(i=>i.type==='Product'&&Number(i.stock)<=Number(i.minStock)).length]];
+  if(db.me.role==='T')c.splice(0,4);if(db.me.role==='U')c.pop();
+  $('#view').innerHTML='<div class="cards">'+c.map(x=>`<div class="card">${x[0]}<b>${x[1]}</b></div>`).join('')+'</div>';
+}
+const opt=(v,t,cur)=>`<option value="${e(v)}" ${v===cur?'selected':''}>${e(t)}</option>`;
+function modal(title,html,onsave){
+  const d=$('#dlg');d.innerHTML=`<form><h3>${e(title)}</h3>${html}<div class="bar"><button class="p">Save</button><button type="button" data-act="close">Cancel</button></div></form>`;
+  d.querySelector('form').onsubmit=x=>{x.preventDefault();onsave(Object.fromEntries(new FormData(x.target)),x.target)};d.showModal();
+}
+function select(k,list,cur){return `<label>${lab(k)}<select name="${k}">${list.map(o=>opt(o[0],o[1],cur)).join('')}</select></label>`}
+const same=a=>a.map(x=>[x,x]);
+function editForm(r={}){
+  let keys={Companies:['name','address','mobile','gstin','bank','upi','terms','invPrefix','quoPrefix'],Users:['name','email','password','role','companyIds','customerId','active'],Customers:['name','mobile','email','address','gstin'],Items:['name','type','hsn','price','gst','stock','minStock'],Services:['customerId','problem','address','technicianId','notes','status']}[page];
+  if(page==='Services'&&db.me.role==='U')keys=['problem','address'];
+  if(page==='Services'&&db.me.role==='T')keys=['notes','status'];
+  const lists={type:same(['Product','Service']),active:same(['Yes','No']),role:[['A','Company Admin'],['C','Accountant'],['T','Technician'],['U','Customer'],['S','Super Admin']],
+    customerId:[['','None'],...db.Customers.map(c=>[c.id,c.name])],technicianId:[['','Not assigned'],...db.Users.filter(u=>u.role==='T').map(u=>[u.id,u.name])],
+    status:same(db.me.role==='T'?['In Progress','Waiting for Parts','Completed']:['Pending','Approved','Assigned','In Progress','Waiting for Parts','Completed','Closed','Rejected'])};
+  const v=k=>k==='companyIds'&&!r.id?$('#co').value:r[k]??'';
+  modal(page,keys.map(k=>lists[k]?select(k,lists[k],v(k)):`<label>${lab(k)}<input name="${k}" type="${k==='password'?'password':['price','gst','stock','minStock'].includes(k)?'number':'text'}" step="any" value="${e(v(k))}" ${['name','problem'].includes(k)?'required':''}></label>`).join(''),
+    data=>send('save',{entity:page,data:{...data,id:r.id}}));
+}
+function docForm(){
+  const line=()=>`<div class="line"><select class="i" aria-label="Item">${db.Items.map(i=>opt(i.id,i.name+' ('+inr(i.price)+')')).join('')}</select><input class="q" type="number" min="0.01" step="any" value="1" aria-label="Quantity"><input class="r" type="number" min="0" step="any" placeholder="Rate"><input class="d" type="number" min="0" max="100" placeholder="Disc %"></div>`;
+  modal(page.slice(0,-1),select('customerId',db.Customers.map(c=>[c.id,c.name]))+select('interState',[['No','Same state (CGST + SGST)'],['Yes','Other state (IGST)']])+'<div id="lines">'+line()+'</div><button type="button" id="al">Add item line</button>',
+    (data,f)=>send('saveDoc',{data:{...data,kind:page.slice(0,-1),lines:[...f.querySelectorAll('.line')].map(l=>({itemId:l.querySelector('.i').value,qty:l.querySelector('.q').value,rate:l.querySelector('.r').value,disc:l.querySelector('.d').value}))}}));
+  $('#al').onclick=()=>$('#lines').insertAdjacentHTML('beforeend',line());
+}
+function printDoc(d){
+  const c=db.Companies.find(x=>x.id===db.companyId),u=db.Customers.find(x=>x.id===d.customerId)||{};
+  const tax=d.interState==='Yes'?`IGST: ${inr(d.tax)}`:`CGST: ${inr(d.tax/2)}<br>SGST: ${inr(d.tax/2)}`;
+  $('#print').innerHTML=`<h2>${e(c.name)}</h2><p>${e(c.address)}<br>${e(c.mobile)} GSTIN: ${e(c.gstin)}</p><h3>${d.kind==='Invoice'?L('Tax Invoice'):L('Quotation')} ${e(d.number)}</h3><p>${lang==='hi'?'तारीख: ':'Date: '}${dt(d.date)}<br>${lang==='hi'?'ग्राहक: ':'To: '}${e(u.name)}, ${e(u.address)}<br>GSTIN: ${e(u.gstin)}</p>
+  <table><tr><th>${L('Item')}</th><th>HSN/SAC</th><th>Qty</th><th>Rate</th><th>Disc %</th><th>GST %</th><th>Amount</th></tr>${JSON.parse(d.lines).map(l=>`<tr><td style="white-space:normal">${e(l.name)}</td><td>${e(l.hsn)}</td><td>${l.qty}</td><td>${inr(l.rate)}</td><td>${l.disc}</td><td>${l.gst}</td><td>${inr(l.amount)}</td></tr>`).join('')}</table>
+  <p style="text-align:right">${lang==='hi'?'उप-योग: ':'Subtotal: '}${inr(d.sub)}<br>${tax}<br><b>${lang==='hi'?'कुल: ':'Total: '}${inr(d.total)}</b>${d.kind==='Invoice'?`<br>${lang==='hi'?'भुगतान: ':'Paid: '}${inr(d.paid)}<br>${lang==='hi'?'बकाया: ':'Due: '}${inr(d.total-d.paid)}`:''}</p><p>${lang==='hi'?'बैंक: ':'Bank: '}${e(c.bank)}<br>UPI: ${e(c.upi)}</p><p>${e(c.terms)}</p><p style="text-align:right;margin-top:60px">${lang==='hi'?'अधिकृत हस्ताक्षर':'Authorised signatory'}</p>`;
+  tr($('#print'));window.print();
+}
+document.addEventListener('click',async x=>{
+  const b=x.target.closest('button');if(!b)return;
+  const{page:p,act,id}=b.dataset;
+  if(p==='Logout'){await api('logout');return signOut()}
+  if(p){page=p;shown=25;$('#search').value='';return render()}
+  if(!act)return;
+  if(act==='close')return $('#dlg').close();
+  if(act==='more'){shown+=25;return render()}
+  const r=rowsFor(page).find(y=>y.id===id);
+  if(act==='edit')editForm(r);
+  if(act==='print')printDoc(r);
+  if(['Approved','Rejected'].includes(act)&&confirm(lang==='hi'?'इस कोटेशन को '+L(act)+' करें?':act+' this quotation?'))send('quoteStatus',{data:{id,status:act}});
+  if(act==='convert'&&confirm(lang==='hi'?'बिल बनाएँ? इससे सामान का स्टॉक घटेगा।':'Create an invoice? This reduces product stock.'))send('convert',{data:{id}});
+  if(act==='pay')modal((lang==='hi'?'भुगतान: ':'Payment for ')+r.number,`<label>Amount<input name="amount" type="number" step="0.01" value="${(r.total-r.paid).toFixed(2)}" required></label>`+select('mode',same(['Cash','Bank','UPI'])),data=>send('pay',{data:{...data,id}}));
+});
+$('#login').onsubmit=async x=>{x.preventDefault();const r=await api('login',Object.fromEntries(new FormData(x.target)));if(r){token=r.token;sessionStorage.setItem('t',token);x.target.reset();load()}};
+$('#add').onclick=()=>['Quotations','Invoices'].includes(page)?docForm():editForm();
+$('#search').oninput=render;$('#co').onchange=load;
+$('#theme').onclick=()=>document.documentElement.classList.toggle('dark');
+const HI={"Email": "ईमेल", "Password": "पासवर्ड", "Log in": "लॉगिन करें", "Log out": "लॉग आउट", "Add new": "नया जोड़ें", "Light / dark": "लाइट / डार्क", "Dashboard": "डैशबोर्ड", "Companies": "कंपनियाँ", "Company": "कंपनी", "Users": "यूज़र", "Customers": "ग्राहक", "Customer": "ग्राहक", "Items": "सामान और सेवाएँ", "Item": "आइटम", "Quotations": "कोटेशन", "Quotation": "कोटेशन", "Invoices": "बिल (इनवॉइस)", "Invoice": "बिल", "Payments": "भुगतान", "Services": "सर्विस अनुरोध", "Name": "नाम", "Mobile": "मोबाइल", "Address": "पता", "Role": "भूमिका", "Active": "चालू", "Type": "प्रकार", "Price": "कीमत", "Stock": "स्टॉक", "MinStock": "न्यूनतम स्टॉक", "Hsn": "HSN/SAC", "Number": "नंबर", "Date": "तारीख", "Total": "कुल", "Paid": "भुगतान हो गया", "Status": "स्थिति", "Amount": "राशि", "Mode": "तरीका", "Problem": "समस्या", "Notes": "नोट्स", "Terms": "शर्तें", "Technician": "टेक्नीशियन", "GST %": "GST %", "Invoice prefix": "बिल प्रीफ़िक्स", "Quotation prefix": "कोटेशन प्रीफ़िक्स", "Company IDs (comma separated)": "कंपनी ID (कॉमा से अलग करें)", "Bank name, A/c number, IFSC": "बैंक का नाम, खाता नंबर, IFSC", "Save": "सेव करें", "Cancel": "रद्द करें", "Edit": "बदलें", "Print": "प्रिंट", "Approve": "मंज़ूर करें", "Reject": "अस्वीकार करें", "Make invoice": "बिल बनाएँ", "Record payment": "भुगतान दर्ज करें", "Show more": "और दिखाएँ", "No records here yet.": "अभी कोई रिकॉर्ड नहीं है।", "Sales": "बिक्री", "Received": "प्राप्त राशि", "Pending payment": "बकाया भुगतान", "Quotations awaiting reply": "जवाब बाकी कोटेशन", "Open service jobs": "चालू सर्विस कार्य", "Low stock items": "कम स्टॉक वाले आइटम", "Same state (CGST + SGST)": "उसी राज्य में (CGST + SGST)", "Other state (IGST)": "दूसरे राज्य में (IGST)", "InterState": "टैक्स का प्रकार", "Add item line": "और आइटम जोड़ें", "Yes": "हाँ", "No": "नहीं", "None": "कोई नहीं", "Not assigned": "तय नहीं", "Product": "सामान", "Service": "सेवा", "Company Admin": "कंपनी एडमिन", "Accountant": "अकाउंटेंट", "Super Admin": "सुपर एडमिन", "Pending": "लंबित", "Approved": "मंज़ूर", "Rejected": "अस्वीकृत", "Converted": "बिल बन गया", "Unpaid": "बकाया", "Partially Paid": "आंशिक भुगतान", "Assigned": "सौंपा गया", "In Progress": "काम जारी", "Waiting for Parts": "पार्ट्स का इंतज़ार", "Completed": "पूरा", "Closed": "बंद", "Cash": "नकद", "Bank": "बैंक", "Saved": "सेव हो गया", "Please wait…": "कृपया इंतज़ार करें…", "Wrong email or password": "गलत ईमेल या पासवर्ड", "Session expired. Log in again.": "सेशन खत्म हो गया। दोबारा लॉगिन करें।", "Too many attempts. Wait 15 minutes.": "बहुत बार कोशिश हुई। 15 मिनट रुकें।", "You do not have permission": "आपको इसकी अनुमति नहीं है", "Failed to fetch": "सर्वर से कनेक्शन नहीं हुआ"};
+let lang='hi';try{lang=localStorage.getItem('lang')||'hi'}catch(_){}
+const L=v=>lang==='hi'&&Object.hasOwn(HI,v)?HI[v]:v;
+function tr(root){
+  if(lang!=='hi')return;
+  const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;
+  while(n=w.nextNode()){const k=n.nodeValue.trim();if(Object.hasOwn(HI,k))n.nodeValue=n.nodeValue.replace(k,()=>HI[k])}
+  root.querySelectorAll('input[placeholder]').forEach(i=>i.placeholder={'Search this page':'इस पेज में खोजें','Rate':'रेट','Disc %':'छूट %'}[i.placeholder]||i.placeholder);
+}
+document.documentElement.lang=lang;
+['#login','#app','#dlg','#toast'].forEach(i=>new MutationObserver(()=>tr($(i))).observe($(i),{childList:true,subtree:true}));
+tr($('#login'));tr($('#app'));
+$('#lang').onclick=()=>{try{localStorage.setItem('lang',lang==='hi'?'en':'hi')}catch(_){}location.reload()};
+if(token)load();
+</script></body></html>
